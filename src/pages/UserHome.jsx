@@ -1,6 +1,8 @@
 // src/pages/UserHomePage.jsx
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
+import { useAuth } from "../context/AuthContext";  
+import { collection, getDocs, query, where, deleteDoc, doc } from "firebase/firestore";
+import { getStorage, ref, getDownloadURL } from "firebase/storage";
 import { db } from '../firebase';
 import { useNavigate } from "react-router-dom";
 export default function UserHome() {
@@ -9,7 +11,62 @@ export default function UserHome() {
   const [selectedDonation, setSelectedDonation] = useState(null);
   const [donationAmount, setDonationAmount] = useState('');
   const navigate = useNavigate();
-  
+  const { currentUser } = useAuth();
+const [myApplications, setMyApplications] = useState([]);
+
+useEffect(() => {
+  const fetchMyApplications = async () => {
+    if (!currentUser?.email) return;
+
+    try {
+      const q = query(
+        collection(db, "referralApplications"),
+        where("applicantEmail", "==", currentUser.email)
+      );
+      const snap = await getDocs(q);
+
+      const applicationsWithUrls = await Promise.all(
+        snap.docs.map(async (d) => {
+          const appData = { id: d.id, ...d.data() };
+          
+          if (appData.resumeURL) {
+            try {
+              // The resumeURL in Firestore is the storage path
+              const storage = getStorage();
+              const fileRef = ref(storage, appData.resumeURL);
+              const downloadUrl = await getDownloadURL(fileRef);
+              
+              // Return the application data with the new downloadUrl
+              return { ...appData, resumeDownloadUrl: downloadUrl };
+            } catch (err) {
+              console.error("Error getting download URL for resume:", err);
+              // In case of error, return data without the URL
+              return appData;
+            }
+          }
+          return appData;
+        })
+      );
+
+      setMyApplications(applicationsWithUrls);
+    } catch (err) {
+      console.error("Error fetching applications:", err);
+    }
+  };
+
+  fetchMyApplications();
+}, [currentUser]);
+
+const handleCancelApplication = async (appId) => {
+  try {
+    await deleteDoc(doc(db, "referralApplications", appId));
+    setMyApplications(myApplications.filter((app) => app.id !== appId));
+    alert("Application cancelled successfully.");
+  } catch (err) {
+    console.error("Error cancelling application:", err);
+  }
+};
+
         useEffect(() => {
         const script = document.createElement("script");
         script.src = "https://checkout.razorpay.com/v1/payment-button.js";
@@ -201,6 +258,10 @@ export default function UserHome() {
               <div style={cardContentStyle}>
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 'bold', color: '#1f2937', marginBottom: '0.5rem' }}>{donation.title}</h3>
                 <p style={{ color: '#6b7280', fontSize: '0.9rem', lineHeight: '1.6', marginBottom: '1rem' }}>{donation.description}</p>
+                                <div style={{ padding: "2rem", textAlign: "center" }}>
+  <h2 style={{ fontSize: "2rem", marginBottom: "1rem" }}>Support Us / Donate</h2>
+  <form id="razorpay-payment-form"></form>
+</div>
                 <div style={{ marginBottom: '1rem' }}>
                   <div style={{ width: '100%', height: '12px', backgroundColor: '#e5e7eb', borderRadius: '6px', overflow: 'hidden' }}>
                     <div style={{ width: `${(donation.currentAmount / donation.targetAmount) * 100}%`, height: '100%', background: 'linear-gradient(45deg, #e5e7eb, #e5e7eb)', transition: 'width 0.3s ease' }}></div>
@@ -210,7 +271,7 @@ export default function UserHome() {
                     <span>Deadline: {donation.deadline && new Date(donation.deadline).toLocaleDateString('en-IN')}</span>
                   </div>
                 </div>
- 
+
                 {donation.isActive && <button style={donateButtonStyle} onClick={() => handleDonate(donation)}></button>}
 
               </div>
@@ -218,10 +279,103 @@ export default function UserHome() {
           ))}
         </div>
       </div>
-               <div style={{ padding: "2rem", textAlign: "center" }}>
+                <div style={{ padding: "2rem", textAlign: "center" }}>
   <h2 style={{ fontSize: "2rem", marginBottom: "1rem" }}>Support Us / Donate</h2>
   <form id="razorpay-payment-form"></form>
 </div>
+
+
+
+
+{/* Manage My Referral Applications */}
+{/* Manage My Referral Applications */}
+<div style={sectionStyle}>
+  <h2 style={sectionTitleStyle}>My Referral Applications</h2>
+  {myApplications.length === 0 ? (
+    <p style={{ textAlign: "center", color: "#6b7280" }}>
+      You haven’t applied for any referrals yet.
+    </p>
+  ) : (
+    <div style={gridStyle}>
+      {myApplications.map((app) => (
+        <div key={app.id} style={cardStyle}>
+          <div style={cardContentStyle}>
+            <h3 style={{ fontSize: "1.25rem", fontWeight: "bold" }}>
+              {app.referralTitle} @ {app.company}
+            </h3>
+            <p><b>Applied At:</b> {app.createdAt?.toDate().toLocaleString()}</p>
+            <p><b>Status:</b> {app.status || "Pending"}</p>
+            
+            {/* The new "View Resume" link */}
+            {app.resumeDownloadUrl && (
+              <a 
+                href={app.resumeDownloadUrl} 
+                target="_blank" 
+                rel="noopener noreferrer" 
+                style={{ 
+                  ...buttonStyle, 
+                  display: 'inline-block', // Use inline-block to allow the button to take up space
+                  marginTop: '1rem', 
+                  textDecoration: 'none' // Remove the underline from the link
+                }}
+              >
+                View Resume
+              </a>
+            )}
+            
+            <div style={{ marginTop: "1rem" }}>
+              <button
+                style={{ ...buttonStyle, background: "#dc2626" }}
+                onClick={() => handleCancelApplication(app.id)}
+              >
+                Cancel Application
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+</div>
+{/* <div style={sectionStyle}>
+  <h2 style={sectionTitleStyle}>My Referral Applications</h2>
+  {myApplications.length === 0 ? (
+    <p style={{ textAlign: "center", color: "#6b7280" }}>
+      You haven’t applied for any referrals yet.
+    </p>
+  ) : (
+    <div style={gridStyle}>
+      {myApplications.map((app) => (
+        <div key={app.id} style={cardStyle}>
+          <div style={cardContentStyle}>
+            <h3 style={{ fontSize: "1.25rem", fontWeight: "bold" }}>
+              {app.referralTitle} @ {app.company}
+            </h3>
+            <p><b>Applied At:</b> {app.createdAt?.toDate().toLocaleString()}</p>
+            <p><b>Status:</b> {app.status || "Pending"}</p>
+        <iframe
+  src={app.resumeDownloadUrl}
+  width="100%"
+  height="600px"
+  style={{ border: "none" }}
+  title="Resume PDF"
+/> Resume
+            
+            <div style={{ marginTop: "1rem" }}>
+              <button
+                style={{ ...buttonStyle, background: "#dc2626" }}
+                onClick={() => handleCancelApplication(app.id)}
+              >
+                Cancel Application
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+</div> */}
+
       {/* Donation Modal */}
       {selectedDonation && (
         <div style={modalStyle} onClick={closeModal}>

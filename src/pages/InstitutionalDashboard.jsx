@@ -18,6 +18,9 @@ import axios from "axios";
 export default function InstitutionalDashboard() {
   const { currentUser } = useAuth();
   const [activeTab, setActiveTab] = useState("announcements");
+const [referrals, setReferrals] = useState([]);
+const [referralApplications, setReferralApplications] = useState({});
+const [loadingReferrals, setLoadingReferrals] = useState(false);
 
   const [announcements, setAnnouncements] = useState([]);
   const [donations, setDonations] = useState([]);
@@ -56,10 +59,14 @@ export default function InstitutionalDashboard() {
 
   // --- Fetch all data ---
   useEffect(() => {
-    fetchAnnouncements();
-    fetchDonations();
-    fetchJobs();
-  }, []);
+  fetchAnnouncements();
+  fetchDonations();
+  fetchJobs();
+  fetchReferrals(); 
+  fetchReferralApplications();
+ // 👈 new
+}, []);
+
 
   // --- Fetch Announcements ---
   async function fetchAnnouncements() {
@@ -84,6 +91,31 @@ export default function InstitutionalDashboard() {
       setLoadingDonations(false);
     }
   }
+async function fetchReferrals() {
+  setLoadingReferrals(true);
+  try {
+    const q = query(collection(db, "jobOpenings"), orderBy("createdAt", "desc"));
+    const snap = await getDocs(q);
+    setReferrals(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+  } finally {
+    setLoadingReferrals(false);
+  }
+}
+
+async function fetchReferralApplications() {
+  const apps = {};
+  try {
+    const snap = await getDocs(collection(db, "referralApplications"));
+    snap.forEach((docSnap) => {
+      const data = { id: docSnap.id, ...docSnap.data() };
+      if (!apps[data.referralId]) apps[data.referralId] = [];
+      apps[data.referralId].push(data);
+    });
+    setReferralApplications(apps);
+  } catch (err) {
+    console.error("Error fetching referral applications:", err);
+  }
+}
 
   // --- Fetch Jobs and Applications ---
   async function fetchJobs() {
@@ -249,6 +281,46 @@ export default function InstitutionalDashboard() {
     fetchJobs();
     alert("Application submitted!");
   };
+  const handleReferralApply = async (referral) => {
+  if (!currentUser) return alert("Please login to apply.");
+
+  const fileInput = document.getElementById(`referral-resume-${referral.id}`);
+  if (!fileInput?.files[0]) return alert("Please upload your resume.");
+
+  const resumeFile = fileInput.files[0];
+  let resumeURL = "";
+
+  try {
+    // Upload resume to Cloudinary (same as job resumes)
+    const formData = new FormData();
+    formData.append("file", resumeFile);
+    formData.append("upload_preset", "alumni-association");
+
+    const res = await axios.post(
+      "https://api.cloudinary.com/v1_1/dikfkmd10/image/upload",
+      formData
+    );
+    resumeURL = res.data.secure_url;
+  } catch (err) {
+    console.error(err);
+    return alert("Resume upload failed!");
+  }
+
+  // Save application in Firestore
+  await addDoc(collection(db, "referralApplications"), {
+    referralId: referral.id,
+    referralTitle: referral.title,
+    company: referral.company,
+    applicant: currentUser.displayName || "Anonymous",
+    applicantEmail: currentUser.email,
+    resumeURL,
+    createdAt: serverTimestamp(),
+  });
+
+  alert("Referral application submitted!");
+  fetchReferralApplications(); // refresh list
+};
+
 
   // --- Styles ---
   const containerStyle = { minHeight: "100vh", backgroundColor: "#f8fafc", paddingTop: "5rem" };
@@ -287,7 +359,8 @@ export default function InstitutionalDashboard() {
       <div style={{ textAlign: "center", margin: "2rem" }}>
         <button style={tabButtonStyle(activeTab === "announcements")} onClick={() => setActiveTab("announcements")}>Event Announcements</button>
         <button style={tabButtonStyle(activeTab === "donations")} onClick={() => setActiveTab("donations")}>Donation Campaigns</button>
-        <button style={tabButtonStyle(activeTab === "jobs")} onClick={() => setActiveTab("jobs")}>Job Opportunities</button>
+        <button style={tabButtonStyle(activeTab === "jobs")} onClick={() => setActiveTab("jobs")}>Post Jobs</button>
+          <button style={tabButtonStyle(activeTab === "referrals")} onClick={() => setActiveTab("referrals")}>Referrals</button> {/* new */}
       </div>
 
       <div style={{ maxWidth: "1000px", margin: "0 auto" }}>
@@ -350,6 +423,58 @@ export default function InstitutionalDashboard() {
             ))}
           </div>
         )}
+        {/* Referrals Tab */}
+{activeTab === "referrals" && (
+  <div>
+    {referrals.map((r) => (
+      <div key={r.id} style={cardStyle}>
+        <h3>{r.title} @ {r.company}</h3>
+        <p><b>Location:</b> {r.location || "Not specified"}</p>
+        <p><b>Experience:</b> {r.experience}</p>
+        <p>{r.description}</p>
+        <p><b>Posted By:</b> {r.postedBy}</p>
+        <p><b>Posted On:</b> {r.createdAt?.toDate().toLocaleString()}</p>
+{/* Apply to Referral */} 
+{/* Apply to Referral */}
+<div style={{ marginTop: "1rem" }}>
+  <input
+    type="file"
+    id={`referral-resume-${r.id}`}
+    accept=".pdf,.doc,.docx"
+  />
+  <button
+    style={buttonStyle}
+    onClick={() => handleReferralApply(r)}
+  >
+    Apply to this Referral
+  </button>
+</div>
+
+        {/* 👇 Add applications listing here */}
+<h4>Applications ({referralApplications[r.id]?.length || 0})</h4>
+{referralApplications[r.id]?.map((app) => (
+  <div
+    key={app.id}
+    style={{
+      marginBottom: "0.5rem",
+      padding: "0.5rem",
+      border: "1px solid #e5e7eb",
+      borderRadius: "0.5rem",
+    }}
+  >
+    <p><b>Applicant:</b> {app.applicant}</p>
+    <a href={app.resumeURL} target="_blank" rel="noreferrer">
+      View Resume
+    </a>
+    <p><b>Applied At:</b> {app.createdAt?.toDate().toLocaleString()}</p>
+  </div>
+))}
+
+      </div>
+    ))}
+  </div>
+)}
+
 
         {/* Jobs Tab */}
         {activeTab === "jobs" && (
